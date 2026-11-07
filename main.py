@@ -3,11 +3,14 @@ from fastapi import FastAPI, Depends, Query, HTTPException, status
 from database import init_db_pool, close_db_pool, get_db_pool, get_redis
 from schemas import OrderCreateSchema
 import json
+from loguru import logger
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger.info("🚀 Starting up Warehouse High-Load API...")
     await init_db_pool()
     yield
+    logger.info("🛑 Shutting down API and closing connection pools...")
     await close_db_pool()
 
 app = FastAPI(title="Warehouse Analytics API", lifespan=lifespan)
@@ -17,10 +20,10 @@ async def get_analytics(pool = Depends(get_db_pool), redis = Depends(get_redis))
     cached_data = await redis.get("analytics_cache")
     
     if cached_data:
-        print("[REDIS] Отдаем результат из ОПЕРАТИВНОЙ ПАМЯТИ за 0.5 мс!")
+        logger.info("⚡ [REDIS CACHE HIT] Analytics data retrieved from in-memory cache in 0.5ms")
         return json.loads(cached_data)
     
-    print("[POSRTGRESQL] Кэша нет. Делаем SQL-запрос в базу...")
+    logger.warning("🐘 [CACHE MISS] Querying PostgreSQL for aggregated analytics report...")
     async with pool.acquire() as connection:
         
         query = '''
@@ -41,6 +44,7 @@ async def get_analytics(pool = Depends(get_db_pool), redis = Depends(get_redis))
             for row in rows
         ]
     await redis.set("analytics_cache", json.dumps(result), ex=60)
+    logger.info("💾 [REDIS] Successfully cached fresh analytics report for 60 seconds")
     return result
     
     
@@ -50,12 +54,13 @@ async def create_orders(order: OrderCreateSchema, pool = Depends(get_db_pool)):
     async with pool.acquire() as connection:
             
             query = '''
-                INSERT INTO orders (item, price, client_id, dicount)
+                INSERT INTO orders (item, price, client_id, discount)
                 VALUES ($1, $2, $3, $4)
                 RETURNING id;
             '''
             new_id = await connection.fetchval(query, order.item, order.price, order.client_id, order.discount)
             
+    logger.success(f"📦 [ORDER CREATED] Order #{new_id} created for client_id={order.client_id} (Price: {order.price} rub)")
     return {
         "status": "success",
         "message": "Order created seccessfully!",
@@ -131,6 +136,7 @@ async def delete_order_by_id(order_id: int, pool = Depends(get_db_pool)):
                 detail = f"Order #{order_id} not found. Nothing to delete."
             )
         
+        logger.info(f"🗑️ [ORDER DELETED] Order #{order_id} removed from database")
         return {
             "status": "success",
             "message": f"Order #{order_id} was successfully deleted!"
