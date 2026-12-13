@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, Query, HTTPException, status
 from database import init_db_pool, close_db_pool, get_db_pool, get_redis
-from schemas import OrderCreateSchema
+from schemas import OrderCreateSchema, ClientCreateSchema
 import json
 from loguru import logger
 
@@ -66,6 +66,30 @@ async def create_orders(order: OrderCreateSchema, pool = Depends(get_db_pool)):
         "message": "Order created seccessfully!",
         "order_id": new_id
     }
+
+
+
+@app.post("/clients")
+async def create_clients(client: ClientCreateSchema, pool = Depends(get_db_pool)):
+    async with pool.acquire() as connection:
+        query = '''
+            INSERT INTO clients (name, age, email)
+            VALUES ($1, $2, $3)
+            RETURNING id
+        '''
+        
+        new_id = await connection.fetchval(query, client.name, client.age, client.email)
+        
+    logger.success(f"📦 [CLIENT INSERTED] Client #{new_id} created for name: {client.name}")
+    return {
+        "status": "success",
+        "message": "Client inserted seccessfully",
+        "id": new_id
+    }
+    
+    
+        
+
 
 
 @app.get("/orders")
