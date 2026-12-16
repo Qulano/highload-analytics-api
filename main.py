@@ -4,6 +4,7 @@ from database import init_db_pool, close_db_pool, get_db_pool, get_redis
 from schemas import OrderCreateSchema, ClientCreateSchema
 import json
 from loguru import logger
+import asyncpg
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -14,6 +15,7 @@ async def lifespan(app: FastAPI):
     await close_db_pool()
 
 app = FastAPI(title="Warehouse Analytics API", lifespan=lifespan)
+
 
 @app.get("/analytics")
 async def get_analytics(pool = Depends(get_db_pool), redis = Depends(get_redis)):
@@ -50,42 +52,55 @@ async def get_analytics(pool = Depends(get_db_pool), redis = Depends(get_redis))
     
 
 @app.post("/orders")
+
 async def create_orders(order: OrderCreateSchema, pool = Depends(get_db_pool)):
-    async with pool.acquire() as connection:
-            
-            query = '''
-                INSERT INTO orders (item, price, client_id, discount)
-                VALUES ($1, $2, $3, $4)
-                RETURNING id;
-            '''
-            new_id = await connection.fetchval(query, order.item, order.price, order.client_id, order.discount)
-            
-    logger.success(f"📦 [ORDER CREATED] Order #{new_id} created for client_id={order.client_id} (Price: {order.price} rub)")
-    return {
-        "status": "success",
-        "message": "Order created seccessfully!",
-        "order_id": new_id
-    }
+    try:
+        async with pool.acquire() as connection:
+                
+                query = '''
+                    INSERT INTO orders (item, price, client_id, discount)
+                    VALUES ($1, $2, $3, $4)
+                    RETURNING id;
+                '''
+                new_id = await connection.fetchval(query, order.item, order.price, order.client_id, order.discount)
+                
+        logger.success(f"📦 [ORDER CREATED] Order #{new_id} created for client_id={order.client_id} (Price: {order.price} rub)")
+        return {
+            "status": "success",
+            "message": "Order created seccessfully!",
+            "order_id": new_id
+        }
+    except asyncpg.ForeignKeyViolationError:
+        raise HTTPException(
+    status_code=status.HTTP_404_NOT_FOUND,
+    detail=f"Client {order.client_id} is not found"
+    )
 
 
 
 @app.post("/clients")
 async def create_clients(client: ClientCreateSchema, pool = Depends(get_db_pool)):
-    async with pool.acquire() as connection:
-        query = '''
-            INSERT INTO clients (name, age, email)
-            VALUES ($1, $2, $3)
-            RETURNING id
-        '''
-        
-        new_id = await connection.fetchval(query, client.name, client.age, client.email)
-        
-    logger.success(f"📦 [CLIENT INSERTED] Client #{new_id} created for name: {client.name}")
-    return {
-        "status": "success",
-        "message": "Client inserted seccessfully",
-        "id": new_id
-    }
+    try:
+        async with pool.acquire() as connection:
+            query = '''
+                INSERT INTO clients (name, age, email)
+                VALUES ($1, $2, $3)
+                RETURNING id
+            '''
+            
+            new_id = await connection.fetchval(query, client.name, client.age, client.email)
+            
+        logger.success(f"📦 [CLIENT INSERTED] Client #{new_id} created for name: {client.name}")
+        return {
+            "status": "success",
+            "message": "Client inserted seccessfully",
+            "id": new_id
+        }
+    except asyncpg.UniqueViolationError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f'Client {client.email} already exists'
+        )
     
     
         

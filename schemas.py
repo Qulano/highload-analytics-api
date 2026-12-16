@@ -14,7 +14,6 @@ class ClientCreateSchema(BaseModel):
     @field_validator("name")
     @classmethod
     def check_only_letters(cls, value: str) -> str:
-        value = value.strip()
         if not value.replace(" ","").isalpha():
             raise ValueError("Строка должна содержать только буквы")
-        return value
+        return value.strip()
